@@ -1,0 +1,91 @@
+#!/bin/sh
+set -eu
+
+state_dir=/var/lib/kiosk-watchdog
+dashboard_url={{ kiosk_url | quote }}
+kiosk_user={{ kiosk_user | quote }}
+profile_dir={{ (kiosk_home + '/.local/share/kiosk/chromium-profile') | quote }}
+pause_file={{ (kiosk_home + '/.config/kiosk/paused') | quote }}
+reboot_after_seconds={{ (kiosk_watchdog_reboot_after_minutes | int * 60) }}
+reboot_cooldown_seconds={{ (kiosk_watchdog_reboot_cooldown_minutes | int * 60) }}
+
+mkdir -p "$state_dir"
+exec 9>"$state_dir/lock"
+flock -n 9 || exit 0
+
+# A paused kiosk is being serviced manually; do not interrupt it or reboot.
+if [ -e "$pause_file" ]; then
+    rm -f "$state_dir/dashboard-down" "$state_dir/internet-down-since" "$state_dir/reboot-attempted"
+    exit 0
+fi
+
+probe() {
+    curl --fail --location --silent --output /dev/null \
+        --connect-timeout 4 --max-time 8 "$1"
+}
+
+now=$(date +%s)
+
+if probe "$dashboard_url"; then
+    if [ -e "$state_dir/dashboard-down" ]; then
+        rm -f "$state_dir/dashboard-down"
+        if [ ! -e "$pause_file" ]; then
+            logger -t kiosk-watchdog 'Dashboard is reachable again; restarting Chromium'
+            pkill -u "$kiosk_user" -f -- "--user-data-dir=$profile_dir" || true
+        fi
+    fi
+    rm -f "$state_dir/internet-down-since" "$state_dir/reboot-attempted"
+    exit 0
+fi
+
+if [ ! -e "$state_dir/dashboard-down" ]; then
+    : > "$state_dir/dashboard-down"
+    logger -t kiosk-watchdog 'Dashboard is unreachable'
+fi
+
+internet_reachable=false
+{% for url in kiosk_watchdog_connectivity_urls %}
+if probe {{ url | quote }}; then
+    internet_reachable=true
+fi
+{% endfor %}
+
+if [ "$internet_reachable" = true ]; then
+    rm -f "$state_dir/internet-down-since" "$state_dir/reboot-attempted"
+    exit 0
+fi
+
+if [ ! -e "$state_dir/internet-down-since" ]; then
+    printf '%s\n' "$now" > "$state_dir/internet-down-since"
+    logger -t kiosk-watchdog 'Dashboard and public connectivity checks failed'
+    exit 0
+fi
+
+down_since=$(cat "$state_dir/internet-down-since")
+case "$down_since" in
+    ''|*[!0-9]*) down_since="$now" ;;
+esac
+
+if [ "$((now - down_since))" -lt "$reboot_after_seconds" ]; then
+    exit 0
+fi
+
+if [ -e "$state_dir/reboot-attempted" ]; then
+    exit 0
+fi
+
+if [ -e "$state_dir/last-reboot" ]; then
+    last_reboot=$(cat "$state_dir/last-reboot")
+    case "$last_reboot" in
+        ''|*[!0-9]*) last_reboot=0 ;;
+    esac
+    if [ "$((now - last_reboot))" -lt "$reboot_cooldown_seconds" ]; then
+        exit 0
+    fi
+fi
+
+# Persist both guards before reboot; a reboot must not create a restart loop.
+printf '%s\n' "$now" > "$state_dir/last-reboot"
+: > "$state_dir/reboot-attempted"
+logger -t kiosk-watchdog 'Connectivity absent beyond threshold; rebooting once'
+systemctl reboot

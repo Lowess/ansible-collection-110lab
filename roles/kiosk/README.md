@@ -36,6 +36,10 @@ account requires one.
 | `kiosk_desktop_autologin` | `true` | Enable desktop auto login with `raspi-config` |
 | `kiosk_disable_screen_blanking` | `true` | Keep the kiosk display on |
 | `kiosk_touch_calibration_enabled` | `true` | Install the measured ILITEK udev calibration rule; disable for other panel orientations |
+| `kiosk_watchdog_enabled` | `false` | Install a systemd timer to check connectivity every minute |
+| `kiosk_watchdog_reboot_after_minutes` | `10` | Continuous full outage before one reboot attempt |
+| `kiosk_watchdog_reboot_cooldown_minutes` | `360` | Minimum time between reboot attempts across outages |
+| `kiosk_watchdog_connectivity_urls` | Google and Cloudflare probes | Independent HTTP(S) endpoints used to distinguish Internet loss from a Home Assistant outage |
 
 ## Usage
 
@@ -61,6 +65,26 @@ sets the labwc desktop background.
 
 Set `splash_image` and `splash_rotation` on the splash role to customize the
 image and its orientation.
+
+`playbooks/kiosk.yml` enables the connectivity watchdog for this Pi. Its
+one-minute timer first checks `kiosk_url`. If the dashboard is unavailable but
+any public probe succeeds, it does not reboot. When the dashboard becomes
+reachable again, it closes the kiosk Chromium process so the existing launcher
+reopens the page. Only if the dashboard and *all* public probes fail for the
+configured duration does it request one reboot. State in
+`/var/lib/kiosk-watchdog` survives reboot and prevents a restart loop. The
+cooldown also limits reboot attempts after separate outages. The watchdog
+respects `~/.config/kiosk/paused` when deciding whether to refresh Chromium.
+While the pause file exists, it also suspends reboot checks so troubleshooting
+is not interrupted.
+
+The HTTP checks cannot detect a stale Home Assistant WebSocket while the page
+still answers HTTP requests. For that case, inspect Chromium and Home Assistant
+logs; a browser-side health check would be a separate feature.
+
+Inspect the watchdog with `systemctl status kiosk-watchdog.timer` and
+`journalctl -u kiosk-watchdog.service -t kiosk-watchdog -n 80`. Disable it by
+setting `kiosk_watchdog_enabled: false` and rerunning the role.
 
 The touchscreen calibration is installed as
 `/etc/udev/rules.d/99-ilitek-touch-calibration.rules`. It matches only ILITEK

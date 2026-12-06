@@ -10,3 +10,11 @@ kiosk_disable_screen_blanking: true
 
 # Calibrate the ILITEK touchscreen mounted with the 270-degree display.
 kiosk_touch_calibration_enabled: true
+
+# Reboot only after the dashboard and every public probe have failed continuously.
+kiosk_watchdog_enabled: false
+kiosk_watchdog_reboot_after_minutes: 10
+kiosk_watchdog_reboot_cooldown_minutes: 360
+kiosk_watchdog_connectivity_urls:
+  - https://www.gstatic.com/generate_204
+  - https://www.cloudflare.com/cdn-cgi/trace

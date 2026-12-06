@@ -6,6 +6,7 @@
   become: true
   vars:
     kiosk_url: https://example.com
+    kiosk_watchdog_enabled: true
   roles:
     - role: splash
       tags:

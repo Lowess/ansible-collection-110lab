@@ -1,0 +1,93 @@
+---
+- name: Install kiosk watchdog dependencies
+  ansible.builtin.apt:
+    name: curl
+    state: present
+  become: true
+  become_user: root
+  when: kiosk_watchdog_enabled | bool
+
+- name: Create kiosk watchdog state directory
+  ansible.builtin.file:
+    path: /var/lib/kiosk-watchdog
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  become: true
+  become_user: root
+  when: kiosk_watchdog_enabled | bool
+
+- name: Install kiosk watchdog script
+  ansible.builtin.template:
+    src: kiosk-watchdog.sh.j2
+    dest: /usr/local/bin/kiosk-watchdog
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  become_user: root
+  when: kiosk_watchdog_enabled | bool
+
+- name: Install kiosk watchdog systemd units
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  become_user: root
+  loop:
+    - kiosk-watchdog.service
+    - kiosk-watchdog.timer
+  when: kiosk_watchdog_enabled | bool
+
+- name: Enable kiosk watchdog timer
+  ansible.builtin.systemd_service:
+    name: kiosk-watchdog.timer
+    daemon_reload: true
+    enabled: true
+    state: started
+  become: true
+  become_user: root
+  when: kiosk_watchdog_enabled | bool
+
+- name: Check for an installed kiosk watchdog timer
+  ansible.builtin.stat:
+    path: /etc/systemd/system/kiosk-watchdog.timer
+  register: kiosk_watchdog_timer_file
+  when: not kiosk_watchdog_enabled | bool
+
+- name: Stop disabled kiosk watchdog timer
+  ansible.builtin.systemd_service:
+    name: kiosk-watchdog.timer
+    enabled: false
+    state: stopped
+  become: true
+  become_user: root
+  when:
+    - not kiosk_watchdog_enabled | bool
+    - kiosk_watchdog_timer_file.stat.exists
+
+- name: Remove disabled kiosk watchdog files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  become: true
+  become_user: root
+  loop:
+    - /etc/systemd/system/kiosk-watchdog.timer
+    - /etc/systemd/system/kiosk-watchdog.service
+    - /usr/local/bin/kiosk-watchdog
+  register: kiosk_watchdog_removed
+  when: not kiosk_watchdog_enabled | bool
+
+- name: Reload systemd after disabling kiosk watchdog
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  become: true
+  become_user: root
+  when:
+    - not kiosk_watchdog_enabled | bool
+    - kiosk_watchdog_removed.changed
